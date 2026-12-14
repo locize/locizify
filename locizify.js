@@ -193,6 +193,44 @@ var locizify = (function() {
 		return current;
 	};
 	const getCleanedCode = (code) => code?.replace(/_/g, "-");
+	const isSpace = (c) => c === " " || c === "	" || c === "\n" || c === "\r";
+	const hasUnclosedParen = (str) => {
+		let depth = 0;
+		let quoted = false;
+		let prev = "";
+		for (let i = 0; i < str.length; i += 1) {
+			const c = str[i];
+			if (quoted) {
+				if (c === "'") {
+					let j = i + 1;
+					while (j < str.length && isSpace(str[j])) j += 1;
+					if (str[j] === ")" || str[j] === ";") {
+						quoted = false;
+						prev = c;
+					}
+				}
+			} else if (c === "'" && (prev === "(" || prev === ":" || prev === ";")) quoted = true;
+			else {
+				if (c === "(") depth += 1;
+				else if (c === ")" && depth > 0) depth -= 1;
+				if (!isSpace(c)) prev = c;
+			}
+		}
+		return depth > 0;
+	};
+	const splitFormats = (str, separator) => {
+		const raw = str.split(separator);
+		const formats = [];
+		for (let i = 0; i < raw.length; i += 1) {
+			let f = raw[i];
+			while (hasUnclosedParen(f) && i + 1 < raw.length) {
+				i += 1;
+				f = `${f}${separator}${raw[i]}`;
+			}
+			formats.push(f);
+		}
+		return formats;
+	};
 	const consoleLogger = {
 		type: "logger",
 		log(args) {
@@ -463,7 +501,7 @@ var locizify = (function() {
 			const keySeparator = opt.keySeparator !== void 0 ? opt.keySeparator : this.options.keySeparator;
 			let namespaces = opt.ns || this.options.defaultNS || [];
 			const wouldCheckForNsInKey = nsSeparator && key.includes(nsSeparator);
-			const seemsNaturalLanguage = !this.options.userDefinedKeySeparator && !opt.keySeparator && !this.options.userDefinedNsSeparator && !opt.nsSeparator && !looksLikeObjectPath(key, nsSeparator, keySeparator);
+			const seemsNaturalLanguage = wouldCheckForNsInKey && !this.options.userDefinedKeySeparator && !opt.keySeparator && !this.options.userDefinedNsSeparator && !opt.nsSeparator && !looksLikeObjectPath(key, nsSeparator, keySeparator);
 			if (wouldCheckForNsInKey && !seemsNaturalLanguage) {
 				const m = key.match(this.interpolator.nestingRegexp);
 				if (m && m.length > 0) return {
@@ -604,7 +642,7 @@ var locizify = (function() {
 				const updateMissing = hasDefaultValue && defaultValue !== res && this.options.updateMissing;
 				if (!objectNotReturned && (usedKey || usedDefault || updateMissing)) {
 					this.logger.log(updateMissing ? "updateKey" : "missingKey", lng, namespace, needsPluralHandling && !updateMissing ? `${key}${this.pluralResolver.getSuffix(lng, opt.count, opt)}` : key, updateMissing ? defaultValue : res);
-					if (keySeparator) {
+					if (keySeparator && this.logger.debug) {
 						const fk = this.resolve(key, {
 							...opt,
 							keySeparator: false
@@ -1236,7 +1274,7 @@ var locizify = (function() {
 				delete clonedOptions.defaultValue;
 				const keyEndIndex = /{.*}/s.test(match[1]) ? match[1].lastIndexOf("}") + 1 : match[1].indexOf(this.formatSeparator);
 				if (keyEndIndex !== -1) {
-					formatters = match[1].slice(keyEndIndex).split(this.formatSeparator).map((elem) => elem.trim()).filter(Boolean);
+					formatters = splitFormats(match[1].slice(keyEndIndex), this.formatSeparator).map((elem) => elem.trim()).filter(Boolean);
 					match[1] = match[1].slice(0, keyEndIndex);
 				}
 				value = fc(handleHasOptions.call(this, match[1].trim(), clonedOptions), clonedOptions);
@@ -1258,12 +1296,14 @@ var locizify = (function() {
 		}
 	};
 	const parseFormatStr = (formatStr) => {
-		let formatName = formatStr.toLowerCase().trim();
+		const trimmed = formatStr.trim();
+		let formatName = trimmed.toLowerCase();
 		const formatOptions = {};
-		if (formatStr.includes("(")) {
-			const p = formatStr.split("(");
-			formatName = p[0].toLowerCase().trim();
-			const optStr = p[1].slice(0, -1);
+		const openIdx = trimmed.indexOf("(");
+		if (openIdx > -1) {
+			formatName = trimmed.slice(0, openIdx).toLowerCase().trim();
+			const closeIdx = trimmed.lastIndexOf(")");
+			const optStr = closeIdx > openIdx ? trimmed.slice(openIdx + 1, closeIdx) : trimmed.slice(openIdx + 1);
 			if (formatName === "currency" && !optStr.includes(":")) {
 				if (!formatOptions.currency) formatOptions.currency = optStr.trim();
 			} else if (formatName === "relativetime" && !optStr.includes(":")) {
@@ -1276,7 +1316,7 @@ var locizify = (function() {
 					if (!formatOptions[trimmedKey]) formatOptions[trimmedKey] = val;
 					if (val === "false") formatOptions[trimmedKey] = false;
 					if (val === "true") formatOptions[trimmedKey] = true;
-					if (!isNaN(val)) formatOptions[trimmedKey] = parseInt(val, 10);
+					if (!isNaN(val) && val.trim() !== "") formatOptions[trimmedKey] = parseFloat(val);
 				}
 			});
 		}
@@ -1355,14 +1395,7 @@ var locizify = (function() {
 		format(value, format, lng, options = {}) {
 			if (!format) return value;
 			if (value == null) return value;
-			const rawFormats = format.split(this.formatSeparator);
-			const formats = [];
-			for (let i = 0; i < rawFormats.length; i++) {
-				let f = rawFormats[i];
-				while (f.indexOf("(") > -1 && !f.includes(")") && i + 1 < rawFormats.length) f = `${f}${this.formatSeparator}${rawFormats[++i]}`;
-				formats.push(f);
-			}
-			return formats.reduce((mem, f) => {
+			return splitFormats(format, this.formatSeparator).reduce((mem, f) => {
 				const { formatName, formatOptions } = parseFormatStr(f);
 				if (this.formats[formatName]) {
 					let formatted = mem;
@@ -1547,9 +1580,15 @@ var locizify = (function() {
 				if (!toLoad.pending.length) callback();
 				return null;
 			}
+			let thrown;
 			toLoad.toLoad.forEach((name) => {
-				this.loadOne(name);
+				try {
+					this.loadOne(name);
+				} catch (e) {
+					if (!thrown) thrown = { error: e };
+				}
 			});
+			if (thrown) throw thrown.error;
 		}
 		load(languages, namespaces, callback) {
 			this.prepareLoading(languages, namespaces, {}, callback);
@@ -1688,8 +1727,21 @@ var locizify = (function() {
 	};
 	const isRefusedLanguageCode = (i18n, code) => {
 		if (!isString(code) || isSafeLanguageCode$1(code) || i18n.configuredLngs?.has(code)) return false;
-		i18n.logger.once(`lng:${code}`, "warn", `refused the language code '${code.slice(0, 64)}' from lng, changeLanguage(), the language detector or loadLanguages(): it is not configured and has other characters than letters, digits, '-', '_', '@' and '.' (or '..', or more than 128). List it in supportedLngs to use it`);
+		i18n.logger.once(`lng:${code}`, "warn", `refused the language code '${code.slice(0, 64)}' from lng, changeLanguage(), the language detector, loadLanguages(), loadResources() or reloadResources(): it is not configured and has other characters than letters, digits, '-', '_', '@' and '.' (or '..', or more than 128). List it in supportedLngs to use it`);
 		return true;
+	};
+	const maxAddedLanguages = 1e3;
+	const keepRecentAddedLanguages = (i18n, preload) => {
+		const added = preload.filter((code) => !i18n.configuredLngs?.has(code));
+		if (added.length <= maxAddedLanguages) return preload;
+		const dropped = new Set(added.slice(0, added.length - maxAddedLanguages));
+		return preload.filter((code) => !dropped.has(code));
+	};
+	const appendHierarchy = (i18n, toLoad, lng) => {
+		if (!lng || lng === "cimode") return;
+		i18n.services.languageUtils.toResolveHierarchy(lng).forEach((l) => {
+			if (l !== "cimode" && !toLoad.includes(l)) toLoad.push(l);
+		});
 	};
 	const bindMemberFunctions = (inst) => {
 		Object.getOwnPropertyNames(Object.getPrototypeOf(inst)).forEach((mem) => {
@@ -1834,19 +1886,12 @@ var locizify = (function() {
 		}
 		loadResources(language, callback = noop) {
 			let usedCallback = callback;
-			const usedLng = isString(language) ? language : this.language;
+			const usedLng = isString(language) && !isRefusedLanguageCode(this, language) ? language : this.language;
 			if (typeof language === "function") usedCallback = language;
 			if (!this.options.resources || this.options.partialBundledLanguages) {
 				if (usedLng?.toLowerCase() === "cimode" && (!this.options.preload || this.options.preload.length === 0)) return usedCallback();
 				const toLoad = [];
-				const append = (lng) => {
-					if (!lng) return;
-					if (lng === "cimode") return;
-					this.services.languageUtils.toResolveHierarchy(lng).forEach((l) => {
-						if (l === "cimode") return;
-						if (!toLoad.includes(l)) toLoad.push(l);
-					});
-				};
+				const append = (lng) => appendHierarchy(this, toLoad, lng);
 				if (!usedLng) this.services.languageUtils.getFallbackCodes(this.options.fallbackLng).forEach((l) => append(l));
 				else append(usedLng);
 				this.options.preload?.forEach?.((l) => append(l));
@@ -1869,7 +1914,9 @@ var locizify = (function() {
 			if (!lngs) {
 				const requested = Object.keys(this.services.backendConnector.state).map((name) => name.split("|")[0]);
 				lngs = [...new Set([...this.languages || [], ...requested])].filter((l) => l !== "cimode");
-			}
+			} else if (isString(lngs)) {
+				if (isRefusedLanguageCode(this, lngs)) lngs = [];
+			} else lngs = lngs.filter((l) => !isRefusedLanguageCode(this, l));
 			if (!ns) ns = this.options.ns;
 			if (!callback) callback = noop;
 			this.services.backendConnector.reload(lngs, ns, (err) => {
@@ -2088,10 +2135,20 @@ var locizify = (function() {
 				if (callback) callback();
 				return Promise.resolve();
 			}
-			this.options.preload = preloaded.concat(newLngs);
-			this.loadResources((err) => {
+			this.options.preload = keepRecentAddedLanguages(this, preloaded.concat(newLngs));
+			const done = (err) => {
 				deferred.resolve();
 				if (callback) callback(err);
+			};
+			if (this.options.resources && !this.options.partialBundledLanguages) {
+				done(null);
+				return deferred;
+			}
+			const toLoad = [];
+			newLngs.forEach((lng) => appendHierarchy(this, toLoad, lng));
+			this.services.backendConnector.load(toLoad, this.options.ns, (err) => {
+				if (!err && !this.resolvedLanguage && this.language) this.setResolvedLanguage(this.language);
+				done(err);
 			});
 			return deferred;
 		}
@@ -2281,7 +2338,7 @@ var locizify = (function() {
 	}
 	function isSafeLangUrlSegment(v) {
 		if (!isSafeUrlSegmentBase(v)) return false;
-		if (v.indexOf("/") > -1 || v.indexOf("@") > -1) return false;
+		if (v.indexOf("/") > -1) return false;
 		return true;
 	}
 	function isSafeNsUrlSegment(v) {
@@ -2336,7 +2393,7 @@ var locizify = (function() {
 		return Promise.resolve(maybePromise);
 	}
 	const interpolationRegexp = /\{\{(.+?)\}\}/g;
-	const URL_SCHEME_AND_AUTHORITY = /^([^:/\\?#]+:)?([/\\]{2}[^/\\?#]*)?/;
+	const URL_SCHEME_AND_AUTHORITY = /^(?:(?:https?|wss?|ftp):[/\\]*[^/\\?#]*|([^:/\\?#]+:)?([/\\]{2}[^/\\?#]*)?)/i;
 	function interpolateUrl$1(str, data) {
 		let unsafe = false;
 		const fill = (encode) => str.replace(interpolationRegexp, (match, key) => {
@@ -5730,9 +5787,16 @@ var locizify = (function() {
 		const parts = path.split("/");
 		let ret = "root";
 		parts.forEach((p) => {
-			if (p) ret += `_${p}`;
+			if (p) ret += `_${decodePathSegment(p)}`;
 		});
 		return ret;
+	}
+	function decodePathSegment(segment) {
+		try {
+			return decodeURI(segment);
+		} catch (e) {
+			return segment;
+		}
 	}
 	const lowerCaseTags = [
 		"SVG",
@@ -5799,9 +5863,10 @@ var locizify = (function() {
 	}
 	const replaceInside = ["src", "href"];
 	const REGEXP = /%7B%7B(.+?)%7D%7D/g;
-	const DANGEROUS_URL_SCHEMES$1 = /^\s*(javascript|data|vbscript|file)\s*:/i;
-	function isDangerousUrl(value) {
-		return typeof value === "string" && DANGEROUS_URL_SCHEMES$1.test(value);
+	const DANGEROUS_URL_SCHEMES$1 = /^(javascript|data|vbscript|file):/i;
+	function isDangerousUrl$1(value) {
+		if (typeof value !== "string") return false;
+		return DANGEROUS_URL_SCHEMES$1.test(value.split("").filter((c) => c > " ").join(""));
 	}
 	function translateProps(node, props, tOptions = {}, overrideKey, realNodeIsUnTranslated, opts) {
 		if (!props) return props;
@@ -5840,7 +5905,7 @@ var locizify = (function() {
 						if (tr && tr.indexOf("http") === 0) {
 							if (mem[index - 1] && mem[index - 1].indexOf("http") === 0) mem.splice(index - 1, 1);
 						}
-						if (isDangerousUrl(tr)) mem.push("");
+						if (isDangerousUrl$1(tr)) mem.push("");
 						else mem.push(tr);
 					}
 					return mem;
@@ -6172,10 +6237,9 @@ var locizify = (function() {
 		if (typeof v !== "string") return false;
 		if (v.length === 0 || v.length > 128) return false;
 		if (UNSAFE_KEYS.indexOf(v) > -1) return false;
-		if (v.indexOf("..") > -1) return false;
+		if (v === "." || v.indexOf("..") > -1) return false;
 		if (v.indexOf("/") > -1 || v.indexOf("\\") > -1) return false;
-		if (/[?#%\s@]/.test(v)) return false;
-		if (/[\x00-\x1F\x7F]/.test(v)) return false;
+		if (/[\x00-\x1F\x7F\u0085\u2028\u2029]/.test(v)) return false;
 		return true;
 	}
 	function sanitizeLogValue(v) {
@@ -6253,8 +6317,6 @@ var locizify = (function() {
 		if (object == null) return "";
 		return "" + object;
 	}
-	const LNG_NS_KEYS = ["lng", "ns"];
-	const LNG_NS_UNSAFE = /[:&=;]/;
 	function interpolateUrl(str, data) {
 		let unsafe = false;
 		const out = str.replace(regexp, (match, key) => {
@@ -6263,12 +6325,11 @@ var locizify = (function() {
 			const raw = data[k];
 			if (raw == null) return match;
 			const segments = makeString(raw).split("+");
-			const isLngOrNs = LNG_NS_KEYS.indexOf(k) > -1;
-			for (const seg of segments) if (!isSafeUrlSegment(seg) || isLngOrNs && LNG_NS_UNSAFE.test(seg)) {
-				unsafe = true;
-				return match;
-			}
-			return segments.join("+");
+			try {
+				if (segments.every(isSafeUrlSegment)) return segments.map(encodeURIComponent).join("+");
+			} catch (e) {}
+			unsafe = true;
+			return match;
 		});
 		return unsafe ? null : out;
 	}
@@ -7871,47 +7932,46 @@ var locizify = (function() {
 	//#region node_modules/locize/dist/esm/api/handleEditKey.js
 	var DANGEROUS_ATTR_NAMES = /^(on\w+|style)$/i;
 	var URL_ATTR_NAMES = /^(href|src|action|formaction|xlink:href)$/i;
-	var DANGEROUS_URL_SCHEMES = /^\s*(javascript|data|vbscript|file)\s*:/i;
+	var DANGEROUS_URL_SCHEMES = /^(javascript|data|vbscript|file):/i;
+	function isDangerousUrl(value) {
+		if (typeof value !== "string") return false;
+		return DANGEROUS_URL_SCHEMES.test(value.split("").filter(function(c) {
+			return c > " ";
+		}).join(""));
+	}
 	function isSafeAttributeWrite(attr, value) {
 		if (typeof attr !== "string") return false;
 		if (DANGEROUS_ATTR_NAMES.test(attr)) return false;
-		if (URL_ATTR_NAMES.test(attr) && typeof value === "string" && DANGEROUS_URL_SCHEMES.test(value)) return false;
+		if (URL_ATTR_NAMES.test(attr) && isDangerousUrl(value)) return false;
 		return true;
 	}
-	function sanitizeTranslationHtml(html) {
-		if (typeof html !== "string") return html;
-		if (typeof DOMParser === "undefined") return html;
+	var DISALLOWED_TAGS = "script, iframe, object, embed, link, meta, base, style, template";
+	var SVG_NS = "http://www.w3.org/2000/svg";
+	var DISALLOWED_SVG_TAGS = "animate, set";
+	function sanitizeTranslationHtml(html, target) {
+		var fragment = document.createDocumentFragment();
 		try {
-			var doc = new DOMParser().parseFromString("<body>".concat(html, "</body>"), "text/html");
-			[
-				"SCRIPT",
-				"IFRAME",
-				"OBJECT",
-				"EMBED",
-				"LINK",
-				"META",
-				"BASE",
-				"STYLE"
-			].forEach(function(tag) {
-				doc.body.querySelectorAll(tag.toLowerCase()).forEach(function(n) {
-					return n.remove();
+			var doctype = document.compatMode === "BackCompat" ? "" : "<!DOCTYPE html>";
+			var context = new DOMParser().parseFromString(doctype, "text/html").createElementNS(target.namespaceURI, target.localName);
+			context.innerHTML = html;
+			context.querySelectorAll(DISALLOWED_TAGS).forEach(function(n) {
+				return n.remove();
+			});
+			context.querySelectorAll(DISALLOWED_SVG_TAGS).forEach(function(n) {
+				if (n.namespaceURI === SVG_NS) n.remove();
+			});
+			context.querySelectorAll("*").forEach(function(n) {
+				Array.from(n.attributes).forEach(function(_ref) {
+					var name = _ref.name, value = _ref.value;
+					if (/^on/i.test(name) || URL_ATTR_NAMES.test(name) && isDangerousUrl(value)) n.removeAttribute(name);
 				});
 			});
-			doc.body.querySelectorAll("*").forEach(function(n) {
-				Array.from(n.attributes).forEach(function(a) {
-					var name = a.name;
-					var val = a.value;
-					if (/^on/i.test(name)) {
-						n.removeAttribute(name);
-						return;
-					}
-					if (URL_ATTR_NAMES.test(name) && DANGEROUS_URL_SCHEMES.test(val)) n.removeAttribute(name);
-				});
-			});
-			return doc.body.innerHTML;
+			while (context.firstChild) fragment.appendChild(context.firstChild);
 		} catch (e) {
-			return html;
+			while (fragment.firstChild) fragment.removeChild(fragment.firstChild);
+			fragment.appendChild(document.createTextNode(html));
 		}
+		return fragment;
 	}
 	function setValueOnNode(meta, value) {
 		var item = store.get(meta.eleUniqueID);
@@ -7939,15 +7999,15 @@ var locizify = (function() {
 				});
 				item.originalChildNodes = clones;
 			}
-			var sanitisedHtml = sanitizeTranslationHtml(txtWithHiddenMeta);
-			if (item.children[id].length === item.node.childNodes.length) item.node.innerHTML = sanitisedHtml;
-			else {
+			var sanitised = sanitizeTranslationHtml(txtWithHiddenMeta, item.node);
+			if (item.children[id].length === item.node.childNodes.length) {
+				item.node.textContent = "";
+				item.node.appendChild(sanitised);
+			} else {
 				var children = item.children[id];
 				var first = children[0].child;
-				var dummy = document.createElement("div");
-				dummy.innerHTML = sanitisedHtml;
 				var nodes = [];
-				dummy.childNodes.forEach(function(c) {
+				sanitised.childNodes.forEach(function(c) {
 					nodes.push(c);
 				});
 				nodes.forEach(function(c) {
