@@ -1,3 +1,7 @@
+### 11.2.2
+
+- security: update i18nextify to 6.0.5, which bundles i18next 27.2.13 and its fix for [GHSA-8wxj-2q28-5gvw](https://github.com/i18next/i18next/security/advisories/GHSA-8wxj-2q28-5gvw): a `t()` call with `interpolation` options of its own could leave them, `escapeValue: false` included, on the interpolator for later calls. locizify and i18nextify pass no such options, so only code of the page that calls `t()` with them was exposed. See the [i18next changelog](https://github.com/i18next/i18next/blob/master/CHANGELOG.md) for the other fixes.
+
 ### 11.2.1
 
 - security (defence-in-depth): update locize to 4.8.1: the InContext editor's HTML sanitizer, the layer behind the check of the editor's origin, inserts the cleaned nodes instead of parsing its output again, which a `<template>` inside MathML and a table could turn live. It also removes `<template>` and SVG `<animate>`/`<set>`, checks URL schemes without tabs, newlines and control characters, and inserts a translation it cannot parse as text instead of raw HTML. Reported by [@kta1kri](https://github.com/kta1kri).

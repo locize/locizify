@@ -36,7 +36,7 @@
   },
   "dependencies": {
     "i18next-locize-backend": "10.2.1",
-    "i18nextify": "6.0.4",
+    "i18nextify": "6.0.5",
     "locize": "4.8.1"
   },
   "devDependencies": {
