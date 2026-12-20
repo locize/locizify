@@ -1,3 +1,7 @@
+### 11.2.3
+
+- security: update i18nextify to 6.0.6, which bundles i18next 27.2.16 and its fix for [GHSA-5xg9-f724-hv46](https://github.com/i18next/i18next/security/advisories/GHSA-5xg9-f724-hv46): a value in the `defaultValue` or `joinArrays` of `$t()` options could add a placeholder or a nesting that the nested lookup resolved, so a `{{- var}}` in it wrote another value unescaped. locizify and i18nextify pass to `t()` only what the page holds (its text as `defaultValue` and the JSON of an `i18next-options` attribute), so only a page that puts outside input into `i18next-options` and has a translation with such a `$t()` was exposed. See the [i18next changelog](https://github.com/i18next/i18next/blob/master/CHANGELOG.md) for the other fixes.
+
 ### 11.2.2
 
 - security: update i18nextify to 6.0.5, which bundles i18next 27.2.13 and its fix for [GHSA-8wxj-2q28-5gvw](https://github.com/i18next/i18next/security/advisories/GHSA-8wxj-2q28-5gvw): a `t()` call with `interpolation` options of its own could leave them, `escapeValue: false` included, on the interpolator for later calls. locizify and i18nextify pass no such options, so only code of the page that calls `t()` with them was exposed. See the [i18next changelog](https://github.com/i18next/i18next/blob/master/CHANGELOG.md) for the other fixes.
