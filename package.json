@@ -1,6 +1,6 @@
 {
   "name": "locizify",
-  "version": "11.2.3",
+  "version": "11.2.4",
   "description": "main script for using locize service in frontend",
   "type": "module",
   "sideEffects": false,
