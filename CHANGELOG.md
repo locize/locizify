@@ -1,3 +1,7 @@
+### 11.2.4
+
+- security: update i18nextify to 6.0.7, which bundles i18next 27.2.17 and its fix for [GHSA-w4q2-6pcp-m7vr](https://github.com/i18next/i18next/security/advisories/GHSA-w4q2-6pcp-m7vr): a long text with many unclosed placeholders (`{{{{{{…`) blocked `t()` for seconds. locizify and i18nextify pass the text of the page to `t()`, so a page that shows long text from outside, comments for example, could freeze the browser tab. See the [i18next changelog](https://github.com/i18next/i18next/blob/master/CHANGELOG.md) for the other fixes.
+
 ### 11.2.3
 
 - security: update i18nextify to 6.0.6, which bundles i18next 27.2.16 and its fix for [GHSA-5xg9-f724-hv46](https://github.com/i18next/i18next/security/advisories/GHSA-5xg9-f724-hv46): a value in the `defaultValue` or `joinArrays` of `$t()` options could add a placeholder or a nesting that the nested lookup resolved, so a `{{- var}}` in it wrote another value unescaped. locizify and i18nextify pass to `t()` only what the page holds (its text as `defaultValue` and the JSON of an `i18next-options` attribute), so only a page that puts outside input into `i18next-options` and has a translation with such a `$t()` was exposed. See the [i18next changelog](https://github.com/i18next/i18next/blob/master/CHANGELOG.md) for the other fixes.
